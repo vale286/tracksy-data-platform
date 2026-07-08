@@ -31,7 +31,7 @@ The platform is divided into two main processing pipelines running inside isolat
 
 ## 🚀 Getting Started
 
-### 1. Clone the Repository
+### Clone the Repository
 ```bash
 git clone [https://github.com/yourusername/tracksy-data-platform.git](https://github.com/yourusername/tracksy-data-platform.git)
 cd tracksy-data-platform
