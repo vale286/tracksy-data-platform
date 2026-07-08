@@ -1,0 +1,133 @@
+services:
+  # 1. Database: PostgreSQL (Data Warehouse andMetadata)
+  postgres:
+    image: postgres:15-alpine
+    container_name: tracksy_postgres
+    environment:
+      POSTGRES_USER: tracksy_user
+      POSTGRES_PASSWORD: tracksy_password
+      POSTGRES_DB: tracksy_warehouse
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - tracksy_network
+
+ # 2. STREAMING: Apache Kafka (Zookeeper & Kafka Broker)
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    container_name: tracksy_zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - tracksy_network
+
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    container_name: tracksy_kafka
+    depends_on:
+      - zookeeper
+    ports:
+      # KITA GANTI PORT LUARNYA KE 9094 AGAR LOLOS DARI BLOKIR WINDOWS
+      - "9094:9094"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9094,PLAINTEXT_INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - tracksy_network
+
+  # 3. INTEGRATION: n8n Workflow Automation
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: tracksy_n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=false
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - tracksy_network
+
+# 4. ORCHESTRATION: Apache Airflow (Webserver)
+  airflow-webserver:
+    image: apache/airflow:2.7.1-python3.10
+    container_name: tracksy_airflow_webserver
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://tracksy_user:tracksy_password@postgres:5432/tracksy_warehouse
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__WEBSERVER__WORKERS=1
+      - AIRFLOW__WEBSERVER__NUM_WORKERS=1
+      - AIRFLOW__WEBSERVER__WEB_SERVER_MASTER_TIMEOUT=300
+    ports:
+      - "8089:8080"
+    command: >
+      bash -c "airflow db migrate && 
+      airflow users create --username airflow --password airflow --firstname Val --lastname Vallen --role Admin --email admin@tracksy.com && 
+      airflow webserver"
+    volumes:
+      - ./airflow:/opt/airflow
+    depends_on:
+      - postgres
+    networks:
+      - tracksy_network
+  
+  # Apache Airflow (Scheduler)
+  airflow-scheduler:
+    image: apache/airflow:2.7.1-python3.10
+    container_name: tracksy_airflow_scheduler
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://tracksy_user:tracksy_password@postgres:5432/tracksy_warehouse
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+    command: scheduler
+    volumes:
+      - ./airflow:/opt/airflow
+    depends_on:
+      - postgres
+      - airflow-webserver
+    restart: always
+    networks:
+      - tracksy_network
+
+  # 5. BI dan ANALYTICS: Metabase Dashboard
+  metabase:
+    image: metabase/metabase:latest
+    container_name: tracksy_metabase
+    ports:
+      - "3000:3000"
+    volumes:
+      - metabase_data:/metabase-data
+    networks:
+      - tracksy_network
+
+  # 6. APPLICATION: FastAPI Ingestion Service (Dockerized)
+  app:
+    image: python:3.10
+    container_name: tracksy_api
+    volumes:
+      - .:/app
+    working_dir: /app
+    command: sh -c "pip install --no-cache-dir psycopg2-binary fastapi uvicorn pydantic && python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload"
+    ports:
+      - "8000:8000"
+    depends_on:
+      - kafka
+    networks:
+      - tracksy_network
+
+networks:
+  tracksy_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  n8n_data:
+  metabase_data:
